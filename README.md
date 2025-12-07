@@ -36,8 +36,11 @@ erp_saas/
 └── requirements.txt
 ```
 
+Este repositório já inclui o esqueleto inicial com os diretórios listados acima, arquivos básicos de configuração do Django +
+DRF e o setup de Celery. Use-o como ponto de partida para evoluir o MVP.
+
 ## Variáveis de ambiente (`.env`)
-Crie um arquivo `.env` na raiz com:
+Copie `.env.example` para `.env` e ajuste as credenciais/conexões conforme seu ambiente local ou de cloud.
 
 ```env
 DJANGO_SECRET_KEY=chave-secreta
@@ -52,6 +55,7 @@ ALLOWED_HOSTS=localhost,127.0.0.1
    ```bash
    docker-compose up --build
    ```
+   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery.
 2. **Rodar migrações (multi-tenant)**
    ```bash
    docker-compose exec web python manage.py migrate_schemas --shared
