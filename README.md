@@ -1,1 +1,82 @@
-# SAAS-ERP
+# SaaS ERP para Escritórios de Engenharia e Arquitetura
+
+Este repositório contém o esqueleto conceitual de um SaaS ERP focado em escritórios de engenharia/arquitetura. O objetivo é centralizar gestão de projetos, documentos, orçamento/faturamento e apontamento de horas em um único sistema multi-tenant, pronto para ser evoluído em um MVP com Django + DRF.
+
+## Visão geral do produto
+- **Multi-tenant**: isolamento lógico por empresa/cliente.
+- **Projetos**: cadastro de projetos, fases e status.
+- **DMS**: upload e versionamento de documentos técnicos.
+- **Orçamento e faturamento**: orçamentos por projeto e emissão de faturas com Stripe (modo teste).
+- **Timesheets**: apontamento de horas por projeto/usuário.
+- **RBAC**: papéis como admin, gerente, engenheiro/arquitetor e cliente.
+
+## Stack recomendada
+- **Backend**: Django 5.x + Django REST Framework.
+- **Multi-tenancy**: `django-tenants` (schema-per-tenant) ou coluna `tenant_id` compartilhada.
+- **Banco**: PostgreSQL.
+- **Armazenamento**: S3 ou compatível para arquivos grandes.
+- **Jobs**: Celery + Redis para tarefas assíncronas (thumbnails, exports, integrações CAD/BIM).
+- **Billing**: Stripe Billing em modo teste (webhooks para sincronizar status de faturas).
+- **Infra**: Docker/Compose para dev; CI/CD em GitHub Actions ou similar.
+
+## Estrutura de pastas sugerida
+```
+erp_saas/
+├── apps/
+│   ├── tenants/       # Tenant e configuração multi-tenant
+│   ├── users/         # Autenticação e gestão de usuários
+│   ├── projects/      # Gestão de projetos
+│   ├── documents/     # Documentos e versionamento
+│   ├── budgets/       # Orçamentos
+│   ├── invoices/      # Faturamento
+│   └── timesheets/    # Apontamento de horas
+├── config/            # Configurações Django
+├── docker-compose.yml
+├── Dockerfile
+└── requirements.txt
+```
+
+## Variáveis de ambiente (`.env`)
+Crie um arquivo `.env` na raiz com:
+
+```env
+DJANGO_SECRET_KEY=chave-secreta
+DJANGO_DEBUG=True
+DATABASE_URL=postgres://postgres:postgres@db:5432/erp_saas
+STRIPE_API_KEY=sk_test_sua_chave_aqui
+ALLOWED_HOSTS=localhost,127.0.0.1
+```
+
+## Comandos iniciais
+1. **Subir containers**
+   ```bash
+   docker-compose up --build
+   ```
+2. **Rodar migrações (multi-tenant)**
+   ```bash
+   docker-compose exec web python manage.py migrate_schemas --shared
+   ```
+3. **Criar superusuário**
+   ```bash
+   docker-compose exec web python manage.py createsuperuser
+   ```
+4. **Acessar**
+   - API: http://localhost:8000/api/
+   - Admin: http://localhost:8000/admin/
+
+## Stripe em modo teste
+- Cadastre produtos/planos no dashboard Stripe.
+- Configure webhooks (ex.: `http://localhost:8000/stripe/webhook/`).
+- Use cartões de teste da Stripe (ex.: `4242 4242 4242 4242`).
+
+## Próximos passos recomendados
+- Implementar RBAC completo e MFA opcional.
+- Configurar CI/CD (build/test/deploy) e monitoramento.
+- Adicionar Robot Framework para testes E2E dos fluxos principais (onboarding, criação de projeto, upload de documento, emissão de fatura).
+- Planejar política de backup/restore por tenant e trilha de auditoria.
+
+## Referências úteis
+- [Django Tenants](https://django-tenants.readthedocs.io/)
+- [Stripe Billing](https://docs.stripe.com/billing)
+- [Robot Framework](https://robotframework.org/)
+- [AWS SaaS Lens](https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/)
