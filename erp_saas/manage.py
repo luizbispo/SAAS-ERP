@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 import os
 import sys
-
+from erp_saas.manage import main
 
 def main():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "erp_saas.config.settings")
