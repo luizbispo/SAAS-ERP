@@ -57,7 +57,7 @@ PUBLIC_TENANT_DOMAINS=localhost,localhost:8000,127.0.0.1,127.0.0.1:8000
    ```bash
    docker-compose up --build
    ```
-   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery. O entrypoint troca para `/SAAS-ERP/erp_saas`, aguarda o banco ficar disponível e dispara `migrate_schemas --shared` automaticamente, reduzindo erros 500 por falta de migração. Caso o banco demore mais de 60s para responder, ajuste `WAIT_FOR_DB_TIMEOUT` no `.env` (use `0` para aguardar indefinidamente).
+   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery. O entrypoint troca para `/SAAS-ERP/erp_saas`, aguarda o banco ficar disponível e dispara `migrate_schemas --shared` automaticamente, reduzindo erros 500 por falta de migração. Caso o banco demore mais de 60s para responder, ajuste `WAIT_FOR_DB_TIMEOUT` no `.env` (use `0` para aguardar indefinidamente). Se quiser usar um `.env` local diferente do `.env.example`, defina `ENV_FILE=.env` (ou outro caminho) ao chamar o Compose: `ENV_FILE=.env docker-compose up --build`.
 2. **Rodar migrações (multi-tenant)**
    Normalmente já são aplicadas pelo entrypoint. Para reexecutar manualmente (ex.: após alterar modelos):
    ```bash

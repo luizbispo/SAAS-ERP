@@ -29,9 +29,8 @@ services:
     ports:
       - "8000:8000"
     env_file:
-      # Load project defaults first so a missing local .env doesn't stop the stack from booting.
-      - .env.example
-      - .env
+      # Allow running without a local .env by defaulting to the example file.
+      - ${ENV_FILE:-.env.example}
     depends_on:
       - db
       - redis
@@ -44,8 +43,7 @@ services:
     volumes:
       - .:/SAAS-ERP
     env_file:
-      - .env.example
-      - .env
+      - ${ENV_FILE:-.env.example}
     depends_on:
       - db
       - redis
