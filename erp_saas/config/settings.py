@@ -51,13 +51,37 @@ PUBLIC_SCHEMA_URLCONF = "erp_saas.config.urls"
 DEFAULT_FILE_STORAGE = "django.core.files.storage.FileSystemStorage"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ]
+        },
+    }
+]
+
 DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgres://postgres:postgres@localhost:5432/erp_saas"
 )
 DATABASES = {
-    "default": dj_database_url.config(default=DATABASE_URL, conn_max_age=600),
+        "default": dj_database_url.config(
+        default=DATABASE_URL,
+        conn_max_age=600,
+        engine="django_tenants.postgresql_backend",
+    ),
 }
 DATABASE_ROUTERS = ("django_tenants.routers.TenantSyncRouter",)
+
+CSRF_TRUSTED_ORIGINS = os.getenv(
+    "CSRF_TRUSTED_ORIGINS", "http://localhost,http://127.0.0.1"
+).split(",")
 
 LANGUAGE_CODE = "pt-br"
 TIME_ZONE = "UTC"
