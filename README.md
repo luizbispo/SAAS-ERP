@@ -55,11 +55,14 @@ ALLOWED_HOSTS=localhost,127.0.0.1
    ```bash
    docker-compose up --build
    ```
-   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery.
+   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery. O entrypoint aguarda o banco ficar disponível e dispara `migrate_schemas --shared` automaticamente, reduzindo erros 500 por falta de migração.
 2. **Rodar migrações (multi-tenant)**
+   Normalmente já são aplicadas pelo entrypoint. Para reexecutar manualmente (ex.: após alterar modelos):
    ```bash
    docker-compose exec web python manage.py migrate_schemas --shared
    ```
+   As migrações criam automaticamente um tenant público (`schema_name="public"`) com domínios `localhost` e `127.0.0.1`, o que
+   permite acessar API/admin sem cadastrar tenant manualmente.
 3. **Criar superusuário**
    ```bash
    docker-compose exec web python manage.py createsuperuser
