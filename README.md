@@ -61,8 +61,8 @@ ALLOWED_HOSTS=localhost,127.0.0.1
    ```bash
    docker-compose exec web python manage.py migrate_schemas --shared
    ```
-   As migrações criam automaticamente um tenant público (`schema_name="public"`) com domínios `localhost` e `127.0.0.1`, o que
-   permite acessar API/admin sem cadastrar tenant manualmente.
+   As migrações criam automaticamente um tenant público (`schema_name="public"`) com domínios `localhost`, `localhost:8000`,
+   `127.0.0.1` e `127.0.0.1:8000`, o que permite acessar API/admin sem cadastrar tenant manualmente.
 3. **Criar superusuário**
    ```bash
    docker-compose exec web python manage.py createsuperuser
