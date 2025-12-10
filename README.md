@@ -48,6 +48,8 @@ DJANGO_DEBUG=True
 DATABASE_URL=postgres://postgres:postgres@db:5432/erp_saas
 STRIPE_API_KEY=sk_test_sua_chave_aqui
 ALLOWED_HOSTS=localhost,127.0.0.1
+PUBLIC_TENANT_NAME=Public
+PUBLIC_TENANT_DOMAINS=localhost,localhost:8000,127.0.0.1,127.0.0.1:8000
 ```
 
 ## Comandos iniciais
@@ -55,11 +57,16 @@ ALLOWED_HOSTS=localhost,127.0.0.1
    ```bash
    docker-compose up --build
    ```
-   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery.
+   O compose já inclui containers para Postgres, Redis, o servidor web (Gunicorn) e um worker Celery. O entrypoint troca para `/SAAS-ERP/erp_saas`, aguarda o banco ficar disponível e dispara `migrate_schemas --shared` automaticamente, reduzindo erros 500 por falta de migração. Caso o banco demore mais de 60s para responder, ajuste `WAIT_FOR_DB_TIMEOUT` no `.env` (use `0` para aguardar indefinidamente).
 2. **Rodar migrações (multi-tenant)**
+   Normalmente já são aplicadas pelo entrypoint. Para reexecutar manualmente (ex.: após alterar modelos):
    ```bash
    docker-compose exec web python manage.py migrate_schemas --shared
    ```
+   As migrações criam automaticamente um tenant público (`schema_name="public"`) com domínios `localhost`, `localhost:8000`,
+   `127.0.0.1` e `127.0.0.1:8000`, o que permite acessar API/admin sem cadastrar tenant manualmente. Caso esses domínios não
+   existam (banco antigo), o middleware passa a criar o tenant/domínio público na primeira requisição e faz fallback para ele
+   em hosts desconhecidos para evitar erro 500.
 3. **Criar superusuário**
    ```bash
    docker-compose exec web python manage.py createsuperuser
