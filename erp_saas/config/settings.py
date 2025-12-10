@@ -8,6 +8,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "changeme-secret-key")
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in {"1", "true", "yes"}
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "*").split(",")
+PUBLIC_TENANT_NAME = os.getenv("PUBLIC_TENANT_NAME", "Public")
+PUBLIC_TENANT_DOMAINS = os.getenv(
+    "PUBLIC_TENANT_DOMAINS", "localhost,localhost:8000,127.0.0.1,127.0.0.1:8000"
+).split(",")
 
 SHARED_APPS = [
     "django_tenants",
@@ -36,7 +40,7 @@ TENANT_MODEL = "tenants.Client"
 TENANT_DOMAIN_MODEL = "tenants.Domain"
 
 MIDDLEWARE = [
-    "django_tenants.middleware.main.TenantMainMiddleware",
+    "erp_saas.apps.tenants.middleware.PublicFallbackTenantMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",

@@ -48,6 +48,8 @@ DJANGO_DEBUG=True
 DATABASE_URL=postgres://postgres:postgres@db:5432/erp_saas
 STRIPE_API_KEY=sk_test_sua_chave_aqui
 ALLOWED_HOSTS=localhost,127.0.0.1
+PUBLIC_TENANT_NAME=Public
+PUBLIC_TENANT_DOMAINS=localhost,localhost:8000,127.0.0.1,127.0.0.1:8000
 ```
 
 ## Comandos iniciais
@@ -62,7 +64,9 @@ ALLOWED_HOSTS=localhost,127.0.0.1
    docker-compose exec web python manage.py migrate_schemas --shared
    ```
    As migrações criam automaticamente um tenant público (`schema_name="public"`) com domínios `localhost`, `localhost:8000`,
-   `127.0.0.1` e `127.0.0.1:8000`, o que permite acessar API/admin sem cadastrar tenant manualmente.
+   `127.0.0.1` e `127.0.0.1:8000`, o que permite acessar API/admin sem cadastrar tenant manualmente. Caso esses domínios não
+   existam (banco antigo), o middleware passa a criar o tenant/domínio público na primeira requisição e faz fallback para ele
+   em hosts desconhecidos para evitar erro 500.
 3. **Criar superusuário**
    ```bash
    docker-compose exec web python manage.py createsuperuser
