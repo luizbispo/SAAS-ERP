@@ -19,7 +19,6 @@ services:
     image: redis:7-alpine
     ports:
       - "6379:6379"
-
   web:
     build: .
     entrypoint: ["/usr/local/bin/entrypoint_wrapper.sh"]
