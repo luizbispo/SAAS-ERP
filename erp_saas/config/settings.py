@@ -68,10 +68,10 @@ TEMPLATES = [
 ]
 
 DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgres://postgres:postgres@localhost:5432/erp_saas"
+    "DATABASE_URL", "postgres://postgres:postgres@db:5432/erp_saas"
 )
 DATABASES = {
-        "default": dj_database_url.config(
+    "default": dj_database_url.config(
         default=DATABASE_URL,
         conn_max_age=600,
         engine="django_tenants.postgresql_backend",
@@ -102,6 +102,8 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ),
 }
+
 # Celery configuration
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://redis:6379/0")
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
