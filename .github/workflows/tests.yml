@@ -46,3 +46,28 @@ jobs:
 
       - name: Rodar suíte de testes (pytest)
         run: python -m pytest erp_saas/ -v
+
+  frontend-test:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc -b
+
+      - name: Rodar suíte de testes (vitest)
+        run: npm test
