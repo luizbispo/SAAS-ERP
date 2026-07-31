@@ -75,14 +75,49 @@ PUBLIC_TENANT_DOMAINS=localhost,localhost:8000,127.0.0.1,127.0.0.1:8000
    - API: http://localhost:8000/api/
    - Admin: http://localhost:8000/admin/
 
+## Onboarding self-service de tenant
+Um novo escritório se cadastra sozinho, sem intervenção manual:
+
+```bash
+curl -X POST http://localhost:8000/api/signup/ \
+  -H "Content-Type: application/json" \
+  -H "Host: localhost" \
+  -d '{
+    "company_name": "Acme Engenharia",
+    "subdomain": "acme",
+    "admin_full_name": "Fundador",
+    "admin_email": "fundador@acme.com",
+    "admin_password": "SenhaForte123!"
+  }'
+```
+
+Isso cria o schema do tenant, o registro de domínio (`acme.<TENANT_BASE_DOMAIN>`),
+o primeiro usuário ADMIN, e já devolve tokens JWT (`access`/`refresh`) prontos
+para uso — o próprio admin cadastrado já pode criar projetos imediatamente,
+sem precisar logar separadamente depois. Roda no domínio público (não em um
+subdomínio de tenant), com período de trial configurável (`TENANT_TRIAL_DAYS`).
+
 ## Stripe em modo teste
 - Cadastre produtos/planos no dashboard Stripe.
-- Configure webhooks (ex.: `http://localhost:8000/stripe/webhook/`).
+- Configure webhooks (ex.: `http://localhost:8000/api/stripe/webhook/`).
 - Use cartões de teste da Stripe (ex.: `4242 4242 4242 4242`).
 
+## Testes automatizados
+Suíte pytest cobrindo autenticação/RBAC, isolamento multi-tenant, versionamento
+de documentos, fluxo orçamento→fatura e apontamento de horas.
+
+```bash
+pip install -r requirements-dev.txt
+export DJANGO_SECRET_KEY=test-secret-key
+export DATABASE_URL=postgres://postgres:postgres@localhost:5432/erp_saas
+python -m pytest erp_saas/ -v
+```
+
+Roda automaticamente no CI (GitHub Actions, `.github/workflows/tests.yml`) a
+cada push/PR na branch `main`.
+
 ## Próximos passos recomendados
-- Implementar RBAC completo e MFA opcional.
-- Configurar CI/CD (build/test/deploy) e monitoramento.
+- Implementar MFA opcional para contas administrativas.
 - Adicionar Robot Framework para testes E2E dos fluxos principais (onboarding, criação de projeto, upload de documento, emissão de fatura).
 - Planejar política de backup/restore por tenant e trilha de auditoria.
 

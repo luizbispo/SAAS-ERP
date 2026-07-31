@@ -3,7 +3,7 @@
 from django.conf import settings
 from django.utils import timezone
 from django_tenants.middleware import TenantMainMiddleware
-from django_tenants.utils import get_public_schema_name
+from django_tenants.utils import get_public_schema_name, get_tenant_model
 
 
 class PublicFallbackTenantMiddleware(TenantMainMiddleware):
@@ -19,7 +19,7 @@ class PublicFallbackTenantMiddleware(TenantMainMiddleware):
         try:
             return super().get_tenant(domain_model, hostname)
         except domain_model.DoesNotExist:
-            tenant_model = self.get_tenant_model()
+            tenant_model = get_tenant_model()
             public_schema = get_public_schema_name()
 
             tenant, _ = tenant_model.objects.get_or_create(

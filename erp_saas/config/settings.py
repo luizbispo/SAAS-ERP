@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
@@ -13,6 +14,12 @@ PUBLIC_TENANT_DOMAINS = os.getenv(
     "PUBLIC_TENANT_DOMAINS", "localhost,localhost:8000,127.0.0.1,127.0.0.1:8000"
 ).split(",")
 
+# Onboarding self-service: domínio-base sob o qual cada novo escritório
+# recebe um subdomínio (ex.: TENANT_BASE_DOMAIN=meuerp.com -> acme.meuerp.com).
+# Em dev, o padrão "localhost" funciona com subdomínios tipo acme.localhost.
+TENANT_BASE_DOMAIN = os.getenv("TENANT_BASE_DOMAIN", "localhost")
+TENANT_TRIAL_DAYS = int(os.getenv("TENANT_TRIAL_DAYS", 14))
+
 SHARED_APPS = [
     "django_tenants",
     "django.contrib.admin",
@@ -23,10 +30,14 @@ SHARED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "erp_saas.apps.tenants",
+    # users precisa estar em SHARED_APPS: apps do schema público (ex.:
+    # django.contrib.admin/LogEntry) têm FK para AUTH_USER_MODEL, então a
+    # tabela de usuários precisa existir no schema público. Isolamento
+    # entre tenants é feito via coluna tenant_id (ver users/models.py).
+    "erp_saas.apps.users",
 ]
 
 TENANT_APPS = [
-    "erp_saas.apps.users",
     "erp_saas.apps.projects",
     "erp_saas.apps.documents",
     "erp_saas.apps.budgets",
@@ -38,6 +49,29 @@ INSTALLED_APPS = SHARED_APPS + TENANT_APPS
 
 TENANT_MODEL = "tenants.Client"
 TENANT_DOMAIN_MODEL = "tenants.Domain"
+
+# User customizado (login por e-mail, papéis RBAC). Vive em TENANT_APPS,
+# então cada schema de tenant tem sua própria tabela de usuários.
+AUTH_USER_MODEL = "users.User"
+
+# Ausente no projeto original: sem isso, validate_password() (usado no
+# registro, no admin de usuários e no onboarding de tenant) não rejeitava
+# nenhuma senha, por mais fraca que fosse.
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 8},
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
+    },
+]
 
 MIDDLEWARE = [
     "erp_saas.apps.tenants.middleware.PublicFallbackTenantMiddleware",
@@ -51,8 +85,7 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "erp_saas.config.urls"
-PUBLIC_SCHEMA_URLCONF = "erp_saas.config.urls"
-DEFAULT_FILE_STORAGE = "django.core.files.storage.FileSystemStorage"
+PUBLIC_SCHEMA_URLCONF = "erp_saas.config.urls_public"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 TEMPLATES = [
@@ -97,17 +130,63 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
+# Storage de documentos (DMS). Se AWS_STORAGE_BUCKET_NAME estiver definido,
+# usa um backend S3-compatível (MinIO em dev, AWS S3 em produção — a troca
+# entre os dois é só configuração de ambiente, sem mudança de código).
+# Caso contrário, cai para o filesystem local (útil para rodar sem
+# Docker/MinIO, ex.: testes rápidos).
+AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME")
+
+if AWS_STORAGE_BUCKET_NAME:
+    AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
+    AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL") or None
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-1")
+    AWS_S3_ADDRESSING_STYLE = "path"
+    AWS_S3_FILE_OVERWRITE = False
+    AWS_DEFAULT_ACL = None
+    AWS_QUERYSTRING_AUTH = True  # URLs assinadas e com expiração (arquivos privados)
+    AWS_QUERYSTRING_EXPIRE = 3600
+
+    STORAGES = {
+        "default": {"BACKEND": "storages.backends.s3.S3Storage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+else:
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+
+# Limite de tamanho de upload (arquivos técnicos como DWG/RVT/IFC podem ser
+# grandes). Ajustável via env; padrão 200 MB.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", 200 * 1024 * 1024))
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # acima disso, grava em disco temporário
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
         "rest_framework.authentication.SessionAuthentication",
-        "rest_framework.authentication.TokenAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
 }
 
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+
 # Celery configuration
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://redis:6379/0")
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# Stripe Billing (modo teste). Se STRIPE_API_KEY não estiver definido, a
+# integração é automaticamente desabilitada (ver invoices/services.py) —
+# faturas continuam funcionando localmente, só não sincronizam com o Stripe.
+STRIPE_API_KEY = os.getenv("STRIPE_API_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
