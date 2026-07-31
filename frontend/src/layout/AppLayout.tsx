@@ -1,5 +1,6 @@
 import { Link, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { isManagement } from "../auth/roles";
 
 export function AppLayout() {
   const { user, logout } = useAuth();
@@ -11,6 +12,7 @@ export function AppLayout() {
           SAAS-ERP
         </Link>
         <div className="app-header-user">
+          {isManagement(user) && <Link to="/admin/users">Usuários</Link>}
           <Link to="/profile">
             {user?.full_name || user?.email} · {user?.role}
           </Link>

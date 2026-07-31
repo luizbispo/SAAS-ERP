@@ -43,9 +43,13 @@ export function TimesheetsPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [projectId]);
+  const blockedForClient = isClient(user);
 
-  if (isClient(user)) {
+  useEffect(() => {
+    if (!blockedForClient) load();
+  }, [projectId, blockedForClient]);
+
+  if (blockedForClient) {
     return <Navigate to={`/projects/${projectId}`} replace />;
   }
 

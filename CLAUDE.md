@@ -65,10 +65,8 @@ npm run test:watch
 ```
 
 Vitest + React Testing Library + `axios-mock-adapter` (rede real nunca é
-tocada). Cobertura atual, por design, não é exaustiva em todas as 5 telas
-de módulo — é focada na infraestrutura de maior risco, que é compartilhada
-por todas elas, e usa `ProjectsListPage` como exemplo representativo do
-padrão list+create:
+tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
+(auth/API) e todas as telas de módulo:
 
 - `src/api/tenant.test.ts`, `errors.test.ts`, `list.test.ts`,
   `auth/roles.test.ts` — funções puras.
@@ -78,20 +76,50 @@ padrão list+create:
   `/auth/login/`/`/auth/refresh/`).
 - `src/auth/AuthContext.test.tsx` — login/signup/logout/bootstrap de sessão.
 - `src/routes/ProtectedRoute.test.tsx`, `pages/LoginPage.test.tsx`,
-  `pages/SignupPage.test.tsx`, `pages/ProjectsListPage.test.tsx`,
-  `pages/ProfilePage.test.tsx`.
+  `pages/SignupPage.test.tsx`, `pages/RegisterPage.test.tsx`,
+  `pages/ProfilePage.test.tsx`, `pages/AdminUsersPage.test.tsx`.
+- Um teste por tela de módulo: `pages/ProjectsListPage.test.tsx`,
+  `pages/DocumentsPage.test.tsx` (inclui upload multipart via
+  `userEvent.upload` + `fireEvent.submit`), `pages/BudgetsPage.test.tsx`,
+  `pages/InvoicesPage.test.tsx`, `pages/TimesheetsPage.test.tsx`.
 
-Documents/Budgets/Invoices/Timesheets ainda não têm teste dedicado — só a
-infraestrutura de auth/API que elas reaproveitam.
+CI (`.github/workflows/tests.yml`, job `frontend-test`) roda `npm ci`,
+`tsc -b` e `npm test` a cada push/PR, em paralelo com a suíte Python.
+
+Duas pegadinhas reais de teste (não específicas de bug de produto, mas
+vale saber pra não perder tempo redescobrindo):
+- `<input type="number">`/`type="date"` — `userEvent.click` no botão de
+  submit às vezes não dispara o `onSubmit` do formulário depois de
+  `userEvent.upload()` num input de arquivo (viu isso em
+  `DocumentsPage.test.tsx`); `fireEvent.submit(form)` funciona.
+  `userEvent.type()` num `<input type="date">` só funciona com o valor no
+  formato ISO (`2026-07-31`) — outros formatos (`07/31/2026`) fazem o
+  input ficar vazio e o submit falhar silenciosamente (mesma causa raiz
+  dos bugs reais abaixo, mas aqui é um problema do teste, não do app).
+- Texto quebrado em múltiplos nós (ex.: `{"· "}{entry.description}`)
+  precisa de matcher com regex (`screen.getByText(/.../)"`) em vez de
+  string exata — `getByText` só casa com o texto exato de UM nó/elemento.
 
 `testTimeout` está em 15s (`vite.config.ts`) porque `userEvent.type`
 preenchendo formulários com vários campos (ex.: `SignupPage`) pode passar
 do timeout padrão de 5s em máquina sob carga — já aconteceu um falso
 negativo por isso, não é um teste realmente lento.
 
-**Dois bugs reais achados ao escrever estes testes/testar no
-navegador** (ambos do mesmo padrão: HTML5 constraint validation bloqueia
-o submit silenciosamente, sem erro visível):
+`npm audit` acusa `react-router-dom` (via `react-router`) de uma falha
+alta de CSRF (GHSA-qwww-vcr4-c8h2). Investigado e **decidido não corrigir**:
+o advisory só afeta quem usa as APIs instáveis de RSC Mode — não é o
+nosso caso (só `BrowserRouter`/`Routes`/`Route`/`Link`/`NavLink`/
+`Navigate`/`Outlet`/`useParams`/`useNavigate`, confirmado via grep). A
+versão corrigida (`react-router@8.3.0`) nem existe como
+`react-router-dom` — a partir da v8 o pacote `-dom` foi descontinuado e
+seria preciso migrar todos os imports para o pacote `react-router` puro,
+uma mudança real de quebra pra zero ganho de segurança no nosso caso.
+Revisitar só se o frontend um dia adotar RSC/data routers.
+
+**Bugs reais achados ao escrever estes testes/testar no navegador:**
+
+*HTML5 constraint validation bloqueia o submit silenciosamente, sem erro
+visível:*
 1. `TimesheetsPage`: `<input type="number" min="0.01" step="0.25">` —
    `step` não é múltiplo do `min`, então valores válidos como `4.5` falham
    validação nativa. Corrigido para `step="0.01"`.
@@ -101,6 +129,19 @@ o submit silenciosamente, sem erro visível):
 
 Ao adicionar novo `<input type="number">` ou com `pattern`, checar se
 `min`/`step`/`pattern` realmente aceitam o que o usuário vai digitar.
+
+*Fetch disparado antes do guard de acesso/role rodar:* em telas que
+redirecionam com base em papel (`AdminUsersPage`: não-management;
+`TimesheetsPage`: CLIENT), o `useEffect` que busca dados rodava
+incondicionalmente **antes** do `if (...) return <Navigate />` mais
+abaixo no corpo do componente — hooks sempre executam na ordem
+declarada, independente de onde o early return acontece. Resultado:
+requisição desperdiçada (e, em teste, `apiClient.get` mockado
+retornando `undefined` quebrava com `TypeError` síncrono). Corrigido
+guardando a própria chamada dentro do efeito
+(`useEffect(() => { if (allowed) load(); }, [...])`), não só a
+renderização. Checar esse padrão em qualquer tela nova que combine
+`useEffect` de fetch + redirect condicional.
 
 ## Arquitetura — decisões importantes (não óbvias)
 
@@ -214,17 +255,29 @@ Cada app de negócio segue o mesmo padrão de arquivos:
       (`PATCH /users/me/`) e trocar a própria senha
       (`POST /users/me/password/`); `AuthContext` expõe `refreshUser()`
       pra sincronizar o header depois de editar o perfil.
+      `/register` (`src/pages/RegisterPage.tsx`) — auto-registro de um
+      novo usuário (papel ENGINEER, definido pelo backend) num tenant já
+      existente, via `POST /auth/register/`; como esse endpoint não
+      devolve tokens, a página chama `login()` em seguida pra autenticar.
+      `/admin/users` (`src/pages/AdminUsersPage.tsx`, só ADMIN/MANAGER,
+      link "Usuários" no header) — lista usuários do tenant, muda papel
+      e ativa/desativa via `PATCH /admin/users/:id/`, exclui via
+      `DELETE`. **Não** oferece criação de usuário por essa tela de
+      propósito: `UserAdminViewSet.perform_create` no backend cria com
+      senha aleatória sem nenhum canal de entrega (ver
+      `users/views.py`) — criar por aqui deixaria a conta inutilizável
+      até existir um fluxo de convite/redefinição de senha. Uso de
+      criação continua sendo `/register`/`/signup`. A tela também
+      bloqueia um ADMIN/MANAGER de mudar o próprio papel ou se
+      desativar/excluir (evita se autoexcluir do sistema sem querer).
       Design system em `src/index.css` (tokens `--bg`/`--text`/`--accent`/
       `--danger`/`--warning`/`--success`/`--info` etc., claro/escuro via
       `prefers-color-scheme`) + `src/lib/badge.ts` (mapeia status de
       Project/Budget/Invoice pra tom de badge — `badge-success`,
       `badge-warning` etc.; reaproveitar esse helper em vez de inventar
       cor nova ao adicionar um badge de status).
-      Falta: tratamento de erros mais fino, UI de auto-registro de novo
-      usuário num tenant existente (hoje só `/signup` cria tenant+admin;
-      `/auth/register/` existe no backend mas não tem tela) e UI de
-      gestão de usuários pra ADMIN/MANAGER (hoje só via API
-      `admin/users`).
+      Falta: tratamento de erros mais fino; fluxo de convite/redefinição
+      de senha pra criação de usuário via admin (ver acima).
 - [ ] MFA opcional para contas administrativas.
 - [ ] Testes E2E com Robot Framework.
 - [ ] Backup/restore por tenant + trilha de auditoria.
