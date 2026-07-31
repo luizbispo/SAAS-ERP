@@ -20,6 +20,32 @@ python erp_saas/manage.py runserver 0.0.0.0:8000
 Testar multi-tenant localmente: usar `Host: <subdominio>.localhost` nas
 requisições (funciona sem configurar DNS/hosts).
 
+### Frontend (`frontend/`)
+
+React + Vite + TypeScript, SPA separada consumindo a API via JWT
+(`Authorization: Bearer`, sem cookies). Fica em `frontend/`, roda em porta
+própria (5173), não é servida pelo Django.
+
+```bash
+cd frontend
+npm install
+npm run dev  # http://localhost:5173
+```
+
+Como o backend é multi-tenant por subdomínio, a SPA resolve a `baseURL` da
+API **dinamicamente por requisição** (`frontend/src/api/tenant.ts`), a
+partir do subdomínio salvo em `localStorage` (`erp_tenant_subdomain`) —
+não existe uma única `baseURL` fixa. `frontend/.env` só define as peças
+fixas (`VITE_API_PROTOCOL`, `VITE_API_PORT`, `VITE_TENANT_BASE_DOMAIN`);
+o subdomínio em si vem do login (campo "Subdomínio do escritório") ou do
+cadastro em `/signup`, que fala com o schema público
+(`erp_saas.apps.tenants`) via `publicApiClient` (baseURL fixa, sem tenant).
+
+Backend precisa de `django-cors-headers` (já em `requirements.txt`) pra
+aceitar requisições de `localhost:5173`/`127.0.0.1:5173` e de qualquer
+`<tenant>.localhost:5173` (ver `CORS_ALLOWED_ORIGINS` /
+`CORS_ALLOWED_ORIGIN_REGEXES` em `config/settings.py`).
+
 ## Testes
 
 ```bash
@@ -29,6 +55,52 @@ python -m pytest erp_saas/ -v
 Suíte com 48 testes (users, projects, documents, budgets, invoices,
 timesheets, tenants/onboarding). CI roda isso automaticamente em
 `.github/workflows/tests.yml` a cada push/PR.
+
+### Frontend (`frontend/`)
+
+```bash
+cd frontend
+npm test         # roda uma vez (vitest run)
+npm run test:watch
+```
+
+Vitest + React Testing Library + `axios-mock-adapter` (rede real nunca é
+tocada). Cobertura atual, por design, não é exaustiva em todas as 5 telas
+de módulo — é focada na infraestrutura de maior risco, que é compartilhada
+por todas elas, e usa `ProjectsListPage` como exemplo representativo do
+padrão list+create:
+
+- `src/api/tenant.test.ts`, `errors.test.ts`, `list.test.ts`,
+  `auth/roles.test.ts` — funções puras.
+- `src/api/client.test.ts` — o interceptor de refresh de JWT em 401
+  (retry único, dedupe de refresh concorrente, limpeza de sessão quando o
+  refresh falha, sem loop quando quem falhou é o próprio
+  `/auth/login/`/`/auth/refresh/`).
+- `src/auth/AuthContext.test.tsx` — login/signup/logout/bootstrap de sessão.
+- `src/routes/ProtectedRoute.test.tsx`, `pages/LoginPage.test.tsx`,
+  `pages/SignupPage.test.tsx`, `pages/ProjectsListPage.test.tsx`,
+  `pages/ProfilePage.test.tsx`.
+
+Documents/Budgets/Invoices/Timesheets ainda não têm teste dedicado — só a
+infraestrutura de auth/API que elas reaproveitam.
+
+`testTimeout` está em 15s (`vite.config.ts`) porque `userEvent.type`
+preenchendo formulários com vários campos (ex.: `SignupPage`) pode passar
+do timeout padrão de 5s em máquina sob carga — já aconteceu um falso
+negativo por isso, não é um teste realmente lento.
+
+**Dois bugs reais achados ao escrever estes testes/testar no
+navegador** (ambos do mesmo padrão: HTML5 constraint validation bloqueia
+o submit silenciosamente, sem erro visível):
+1. `TimesheetsPage`: `<input type="number" min="0.01" step="0.25">` —
+   `step` não é múltiplo do `min`, então valores válidos como `4.5` falham
+   validação nativa. Corrigido para `step="0.01"`.
+2. `SignupPage`: `<input pattern="[a-z0-9-]+">` no subdomínio sem
+   lowercase automático — digitar `Acme` (maiúscula) bloqueava o submit.
+   Removido o `pattern` (o backend já valida e retorna erro claro).
+
+Ao adicionar novo `<input type="number">` ou com `pattern`, checar se
+`min`/`step`/`pattern` realmente aceitam o que o usuário vai digitar.
 
 ## Arquitetura — decisões importantes (não óbvias)
 
@@ -121,7 +193,38 @@ Cada app de negócio segue o mesmo padrão de arquivos:
 
 ## Pendente / próximos passos
 
-- [ ] **Frontend** (React/Vue consumindo essa API) — próximo passo combinado com o usuário.
+- [x] **Frontend** — `frontend/` (React + Vite + TS): login JWT com refresh
+      automático (`src/api/client.ts`), rota protegida
+      (`src/routes/ProtectedRoute.tsx`), cadastro self-service de
+      escritório (`/signup`, fala com o schema público). Resolução de
+      tenant é dinâmica por subdomínio (`src/api/tenant.ts`), não uma
+      `baseURL` fixa.
+      Telas de módulo (todas em `src/pages/`, com sub-nav em
+      `src/layout/ProjectSubNav.tsx`): Projetos (lista + CRUD +
+      equipe/gerente/cliente), Documentos (upload multipart com
+      versionamento), Orçamentos (itens + aprovar/rejeitar), Faturas
+      (aninhada em orçamento aprovado, marcar paga/cancelar), Horas
+      (lançamento + resumo agregado, bloqueada para CLIENT). Visibilidade
+      de botões no frontend é só UX (aproximada por papel via
+      `src/auth/roles.ts`) — a regra real de RBAC continua 100% no
+      backend; o frontend não tenta replicar `can_edit_project` com
+      precisão total (ex.: não checa membership individual antes de
+      mostrar um botão de criar).
+      `/profile` (`src/pages/ProfilePage.tsx`) — editar nome/e-mail
+      (`PATCH /users/me/`) e trocar a própria senha
+      (`POST /users/me/password/`); `AuthContext` expõe `refreshUser()`
+      pra sincronizar o header depois de editar o perfil.
+      Design system em `src/index.css` (tokens `--bg`/`--text`/`--accent`/
+      `--danger`/`--warning`/`--success`/`--info` etc., claro/escuro via
+      `prefers-color-scheme`) + `src/lib/badge.ts` (mapeia status de
+      Project/Budget/Invoice pra tom de badge — `badge-success`,
+      `badge-warning` etc.; reaproveitar esse helper em vez de inventar
+      cor nova ao adicionar um badge de status).
+      Falta: tratamento de erros mais fino, UI de auto-registro de novo
+      usuário num tenant existente (hoje só `/signup` cria tenant+admin;
+      `/auth/register/` existe no backend mas não tem tela) e UI de
+      gestão de usuários pra ADMIN/MANAGER (hoje só via API
+      `admin/users`).
 - [ ] MFA opcional para contas administrativas.
 - [ ] Testes E2E com Robot Framework.
 - [ ] Backup/restore por tenant + trilha de auditoria.

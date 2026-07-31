@@ -29,6 +29,7 @@ SHARED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "corsheaders",
     "erp_saas.apps.tenants",
     # users precisa estar em SHARED_APPS: apps do schema público (ex.:
     # django.contrib.admin/LogEntry) têm FK para AUTH_USER_MODEL, então a
@@ -75,6 +76,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 MIDDLEWARE = [
     "erp_saas.apps.tenants.middleware.PublicFallbackTenantMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -119,6 +121,17 @@ DATABASE_ROUTERS = ("django_tenants.routers.TenantSyncRouter",)
 CSRF_TRUSTED_ORIGINS = os.getenv(
     "CSRF_TRUSTED_ORIGINS", "http://localhost,http://127.0.0.1"
 ).split(",")
+
+# Frontend (React/Vite) roda em origem separada (ex.: http://localhost:5173
+# ou http://<tenant>.localhost:5173) e consome esta API via JWT no header
+# Authorization — não usa cookies, então CORS_ALLOW_CREDENTIALS não é
+# necessário. O regex cobre qualquer subdomínio de tenant em dev.
+CORS_ALLOWED_ORIGINS = os.getenv(
+    "CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+).split(",")
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^http://[\w-]+\.localhost:5173$",
+]
 
 LANGUAGE_CODE = "pt-br"
 TIME_ZONE = "UTC"
