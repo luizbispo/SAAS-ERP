@@ -85,6 +85,17 @@ tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
 
 CI (`.github/workflows/tests.yml`, job `frontend-test`) roda `npm ci`,
 `tsc -b` e `npm test` a cada push/PR, em paralelo com a suíte Python.
+`node-version` do job precisa ser >= 22 — `jsdom` 30.x (`package.json`)
+exige Node `^22.22.2 || ^24.15.0 || >=26.0.0` (`engines` do próprio
+pacote); com Node 20 o worker do Vitest quebra na hora de importar jsdom
+(`TypeError: webidl.util.markAsUncloneable is not a function`, vindo do
+`undici` interno do Node). **Bug real**: o job ficou configurado com
+Node 20 e ficou vermelho no `main` por 5 dias sem ninguém notar (desde o
+merge da PR #13) — só foi descoberto ao checar o resultado real da Actions
+run de uma PR seguinte, não só rodar localmente. Corrigido pra Node 22.
+Lição: depois de mexer em CI, checar a run de verdade no GitHub, não só
+"rodou local" — o ambiente local (Node mais novo) pode mascarar
+incompatibilidade de versão que só aparece lá.
 
 #### E2E (Playwright)
 
