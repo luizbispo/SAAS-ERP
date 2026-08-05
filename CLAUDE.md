@@ -228,6 +228,62 @@ essas envs, cai pra FileSystemStorage automaticamente (ver
 `config/settings.py`). Versionamento: `Document` (lógico) + `DocumentVersion`
 (arquivo real, imutável, numerado incrementalmente).
 
+### Trilha de auditoria
+App `audit` (TENANT_APPS — cada tenant só vê a própria trilha, isolamento
+real por schema). Rastreia create/update/delete de Project, ProjectMember,
+Document, DocumentVersion, Budget, BudgetItem, Invoice, TimeEntry via
+sinais `post_save`/`post_delete` (conectados em `AuditConfig.ready()`, ver
+`audit/signals.py`) — **não** rastreia `User`/`Client`/`Domain` (schema
+público, semântica diferente) nem o próprio `AuditLogEntry` (evita loop).
+
+Cada linha guarda um **snapshot completo dos campos no momento da ação**
+(não um diff campo-a-campo) — mais simples de implementar, ainda cobre o
+caso de uso principal ("o que era isso quando X aconteceu, e quem fez").
+`FileField` (ex.: `DocumentVersion.file`) vira só o nome/caminho no
+snapshot, nunca o conteúdo binário.
+
+Saber "quem fez" exige um truque: sinais não recebem `request`, então
+`audit/middleware.py:CurrentUserMiddleware` guarda a **requisição** (não
+`request.user` já resolvido!) num `ContextVar` (`audit/context.py`) a
+cada request. Isso é proposital — a autenticação JWT do DRF só resolve
+`request.user` dentro de `APIView.dispatch()`, que roda depois que o
+middleware do Django (inclusive este) já chamou `get_response(request)`;
+guardando a resolução de `.user` pra quando os sinais realmente disparam
+(durante a view, já depois do DRF autenticar) é o que faz `get_current_user()`
+funcionar. Ação sem contexto de requisição (shell, migração, comando de
+management) grava `user=None` — não quebra, só fica sem autor.
+
+Consulta via `GET /api/audit-log/` (só leitura, ADMIN/MANAGER), com
+filtros opcionais `?app_label=&model_name=&object_id=&action=`.
+
+### Backup/restore por tenant
+`python manage.py backup_tenant <schema_name> [--output arquivo.json]` e
+`python manage.py restore_tenant <arquivo.json> [--yes]`
+(`tenants/management/commands/`). Usa a serialização nativa do Django
+(`django.core.serializers`), não `pg_dump` — mais portátil, dá pra
+inspecionar o JSON, e lida naturalmente com a mistura de schema público
+(Client/Domain/User) + schema do tenant (Project, Document, Budget,
+Invoice, TimeEntry etc.) que um dump por schema do Postgres não separaria
+do jeito certo sozinho.
+
+O que **não** entra no backup: conteúdo binário de `DocumentVersion.file`
+(responsabilidade do storage S3/MinIO, não deste comando) nem a trilha de
+auditoria (`audit.AuditLogEntry`) — é log derivado, restaurar os dados de
+negócio já gera novas entradas de auditoria naturalmente.
+
+`restore_tenant` **espera que o tenant já exista** — não recria um schema
+apagado do zero (isso envolveria disparar `auto_create_schema` e rodar
+migrations de TENANT_APPS antes de inserir qualquer dado, um caminho mais
+arriscado, não testado). Cobre o caso mais comum: recuperar um tenant
+existente depois de uma exclusão acidental/bug/migração ruim — não perda
+catastrófica do banco inteiro. A ordem dos objetos no JSON importa (seguem
+dependência de FK: Client → Domain → User → Project → ... ); tanto backup
+quanto restore respeitam essa ordem.
+
+Verificado de ponta a ponta contra um tenant de dev real (não só nos
+testes): backup → apagar um projeto pela API → restore → projeto
+reaparece intacto.
+
 ### Onboarding de tenant
 `POST /api/signup/` roda no **schema público** (`config/urls_public.py`,
 não `config/urls.py`). Cria Client+Domain+primeiro admin numa operação só,
@@ -277,7 +333,14 @@ padrão do `invoices/services.py` pro Stripe.
    tenants dentro do próprio método de teste (DDL real) precisam de
    `TransactionTestCase`, não `TestCase` — senão o Postgres reclama de
    "pending trigger events" ao tentar `DROP SCHEMA` dentro da transação
-   atômica que o `TestCase` normal envolve cada teste.
+   atômica que o `TestCase` normal envolve cada teste. Isso vale mesmo
+   pra um insert trivial numa tabela de TENANT_APPS com FK nullable (ex.:
+   `audit.AuditLogEntry.user`) — não precisa ser uma FK "importante" pra
+   disparar o problema, qualquer INSERT na(s) tabela(s) do schema que vai
+   ser dropado dentro da mesma transação já é suficiente (ver
+   `audit/tests/test_audit.py::AuditTrailTenantIsolationTests`, que
+   esbarrou nisso e por isso é `TransactionTestCase`, diferente dos
+   outros testes do mesmo arquivo).
 
 3. **`TransactionTestCase` faz `flush()` entre testes**, o que apaga até
    os registros de tenant/domain público criados pelas migrations
@@ -307,6 +370,7 @@ padrão do `invoices/services.py` pro Stripe.
 | `budgets` | Budget, BudgetItem, fluxo de aprovação | por tenant |
 | `invoices` | Invoice, integração Stripe (opcional/best-effort), webhook | por tenant |
 | `timesheets` | TimeEntry, resumo agregado | por tenant |
+| `audit` | AuditLogEntry (trilha de create/update/delete) | por tenant |
 
 Cada app de negócio segue o mesmo padrão de arquivos:
 `models.py`, `permissions.py`, `serializers.py`, `views.py`, `urls.py`, `admin.py`.
@@ -364,8 +428,9 @@ Cada app de negócio segue o mesmo padrão de arquivos:
       cor nova ao adicionar um badge de status).
       Falta: tratamento de erros mais fino.
 - [ ] MFA opcional para contas administrativas.
-- [ ] Testes E2E.
-- [ ] Backup/restore por tenant + trilha de auditoria.
+- [x] Testes E2E com Robot Framework.
+- [x] Backup/restore por tenant + trilha de auditoria (ver seções
+      "Trilha de auditoria" e "Backup/restore por tenant" acima).
 - [ ] Mover criação de schema (onboarding) pra task assíncrona se TENANT_APPS crescer.
 
 ## Convenções

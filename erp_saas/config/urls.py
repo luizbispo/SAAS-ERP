@@ -9,4 +9,5 @@ urlpatterns = [
     path("api/", include("erp_saas.apps.budgets.urls")),
     path("api/", include("erp_saas.apps.invoices.urls")),
     path("api/", include("erp_saas.apps.timesheets.urls")),
+    path("api/", include("erp_saas.apps.audit.urls")),
 ]

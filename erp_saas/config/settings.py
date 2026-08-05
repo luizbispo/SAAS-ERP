@@ -44,6 +44,7 @@ TENANT_APPS = [
     "erp_saas.apps.budgets",
     "erp_saas.apps.invoices",
     "erp_saas.apps.timesheets",
+    "erp_saas.apps.audit",
 ]
 
 INSTALLED_APPS = SHARED_APPS + TENANT_APPS
@@ -84,6 +85,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "erp_saas.apps.audit.middleware.CurrentUserMiddleware",
 ]
 
 ROOT_URLCONF = "erp_saas.config.urls"
