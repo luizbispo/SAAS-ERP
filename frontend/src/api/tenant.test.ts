@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { currentApiBaseUrl, publicApiBaseUrl, tenantApiBaseUrl, tenantStorage } from "./tenant";
+import {
+  currentApiBaseUrl,
+  publicApiBaseUrl,
+  subdomainFromHostname,
+  tenantApiBaseUrl,
+  tenantStorage,
+} from "./tenant";
 
 describe("tenant", () => {
   beforeEach(() => {
@@ -29,5 +35,12 @@ describe("tenant", () => {
     tenantStorage.clear();
     expect(tenantStorage.get()).toBeNull();
     expect(currentApiBaseUrl()).toBe(publicApiBaseUrl());
+  });
+});
+
+describe("subdomainFromHostname", () => {
+  it("extracts the first label as the subdomain", () => {
+    expect(subdomainFromHostname("acme.localhost")).toBe("acme");
+    expect(subdomainFromHostname("acme.example.com")).toBe("acme");
   });
 });

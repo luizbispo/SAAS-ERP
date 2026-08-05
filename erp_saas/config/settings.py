@@ -203,3 +203,21 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # faturas continuam funcionando localmente, só não sincronizam com o Stripe.
 STRIPE_API_KEY = os.getenv("STRIPE_API_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+
+# E-mail (convite de usuário + "esqueci minha senha", ver users/services.py).
+# Backend padrão é o "console" — em dev, o e-mail (incluindo o link) é só
+# impresso no log do runserver, sem precisar de SMTP configurado. Em prod,
+# apontar EMAIL_BACKEND para smtp e preencher EMAIL_HOST/EMAIL_HOST_USER/etc.
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", 587))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() in {"1", "true", "yes"}
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "no-reply@saas-erp.local")
+
+# Usados para montar o link de definição/redefinição de senha, que aponta
+# pro frontend (SPA), não pra API — mesmo subdomínio da requisição atual,
+# porta/protocolo do frontend (ver users/services.py).
+FRONTEND_PROTOCOL = os.getenv("FRONTEND_PROTOCOL", "http")
+FRONTEND_PORT = os.getenv("FRONTEND_PORT", "5173")

@@ -1,3 +1,7 @@
+from django.contrib.auth.tokens import default_token_generator
+from django.core import mail
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from django_tenants.test.cases import TenantTestCase
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -138,3 +142,146 @@ class TenantIsolationTests(TenantTestCase):
         with schema_context("public"):
             tenant_b.delete(force_drop=True)
         settings.ALLOWED_HOSTS.remove("tenant-b.test.com")
+
+
+class PasswordResetTests(TenantAPITestCase):
+    def _confirm_link_params(self, user):
+        """Extrai uid/token do link mandado por e-mail, sem depender do
+        formato exato da mensagem — só do link em si."""
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        return uid, token
+
+    def test_request_for_existing_email_sends_email_and_returns_200(self):
+        user = self.make_user("existente@acme.com", password="SenhaAntiga123!")
+        client = APIClient(HTTP_HOST=self.domain.domain)
+
+        response = client.post(
+            "/api/auth/password-reset/", {"email": "existente@acme.com"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(mail.outbox) == 1
+        assert user.email in mail.outbox[0].to
+        assert "/reset-password?uid=" in mail.outbox[0].body
+
+    def test_request_for_unknown_email_still_returns_200_and_sends_nothing(self):
+        client = APIClient(HTTP_HOST=self.domain.domain)
+
+        response = client.post(
+            "/api/auth/password-reset/", {"email": "nao-existe@acme.com"}, format="json"
+        )
+
+        # Não revela se o e-mail existe ou não — resposta idêntica ao caso acima.
+        assert response.status_code == status.HTTP_200_OK
+        assert len(mail.outbox) == 0
+
+    def test_confirm_with_valid_token_changes_password(self):
+        user = self.make_user("reset-me@acme.com", password="SenhaAntiga123!")
+        uid, token = self._confirm_link_params(user)
+        client = APIClient(HTTP_HOST=self.domain.domain)
+
+        response = client.post(
+            "/api/auth/password-reset/confirm/",
+            {"uid": uid, "token": token, "new_password": "SenhaNovaForte456!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+
+        login = client.post(
+            "/api/auth/login/",
+            {"email": "reset-me@acme.com", "password": "SenhaNovaForte456!"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK
+
+    def test_confirm_with_invalid_token_is_rejected(self):
+        user = self.make_user("bad-token@acme.com", password="SenhaAntiga123!")
+        uid, _ = self._confirm_link_params(user)
+        client = APIClient(HTTP_HOST=self.domain.domain)
+
+        response = client.post(
+            "/api/auth/password-reset/confirm/",
+            {"uid": uid, "token": "token-invalido", "new_password": "SenhaNovaForte456!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_confirm_with_garbage_uid_is_rejected(self):
+        client = APIClient(HTTP_HOST=self.domain.domain)
+
+        response = client.post(
+            "/api/auth/password-reset/confirm/",
+            {"uid": "lixo-invalido", "token": "qualquer", "new_password": "SenhaNovaForte456!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_token_is_single_use(self):
+        """O token muda o hash da senha ao ser consumido, então reaproveitar
+        o mesmo link depois falha — comportamento herdado do
+        PasswordResetTokenGenerator do Django."""
+        user = self.make_user("single-use@acme.com", password="SenhaAntiga123!")
+        uid, token = self._confirm_link_params(user)
+        client = APIClient(HTTP_HOST=self.domain.domain)
+
+        first = client.post(
+            "/api/auth/password-reset/confirm/",
+            {"uid": uid, "token": token, "new_password": "SenhaNovaForte456!"},
+            format="json",
+        )
+        assert first.status_code == status.HTTP_204_NO_CONTENT
+
+        second = client.post(
+            "/api/auth/password-reset/confirm/",
+            {"uid": uid, "token": token, "new_password": "OutraSenha789!"},
+            format="json",
+        )
+        assert second.status_code == status.HTTP_400_BAD_REQUEST
+
+
+class UserInviteTests(TenantAPITestCase):
+    def test_admin_created_user_starts_with_unusable_password_and_gets_invite_email(self):
+        admin = self.make_user("admin-invite@acme.com", role=Role.ADMIN)
+        client = self.api_client(admin)
+
+        response = client.post(
+            "/api/admin/users/",
+            {"email": "convidado@acme.com", "full_name": "Convidado", "role": Role.ENGINEER},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+
+        invited = User.objects.get(email="convidado@acme.com")
+        assert not invited.has_usable_password()
+        assert len(mail.outbox) == 1
+        assert invited.email in mail.outbox[0].to
+        assert "convidado" in mail.outbox[0].subject.lower() or "convite" in mail.outbox[0].body.lower()
+
+    def test_invited_user_can_set_password_via_the_link_and_then_log_in(self):
+        admin = self.make_user("admin-invite2@acme.com", role=Role.ADMIN)
+        client = self.api_client(admin)
+        client.post(
+            "/api/admin/users/",
+            {"email": "convidado2@acme.com", "full_name": "Convidado Dois", "role": Role.ENGINEER},
+            format="json",
+        )
+        invited = User.objects.get(email="convidado2@acme.com")
+
+        uid = urlsafe_base64_encode(force_bytes(invited.pk))
+        token = default_token_generator.make_token(invited)
+        anon_client = APIClient(HTTP_HOST=self.domain.domain)
+
+        confirm = anon_client.post(
+            "/api/auth/password-reset/confirm/",
+            {"uid": uid, "token": token, "new_password": "SenhaDoConvidado123!"},
+            format="json",
+        )
+        assert confirm.status_code == status.HTTP_204_NO_CONTENT
+
+        login = anon_client.post(
+            "/api/auth/login/",
+            {"email": "convidado2@acme.com", "password": "SenhaDoConvidado123!"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK
