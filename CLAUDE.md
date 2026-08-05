@@ -86,6 +86,56 @@ tocada). 89 testes em 19 arquivos, cobrindo a infraestrutura compartilhada
 
 CI (`.github/workflows/tests.yml`, job `frontend-test`) roda `npm ci`,
 `tsc -b` e `npm test` a cada push/PR, em paralelo com a suíte Python.
+`node-version` do job precisa ser >= 22 — `jsdom` 30.x (`package.json`)
+exige Node `^22.22.2 || ^24.15.0 || >=26.0.0` (`engines` do próprio
+pacote); com Node 20 o worker do Vitest quebra na hora de importar jsdom
+(`TypeError: webidl.util.markAsUncloneable is not a function`, vindo do
+`undici` interno do Node). **Bug real**: o job ficou configurado com
+Node 20 e ficou vermelho no `main` por 5 dias sem ninguém notar (desde o
+merge da PR #13) — só foi descoberto ao checar o resultado real da Actions
+run de uma PR seguinte, não só rodar localmente. Corrigido pra Node 22.
+Lição: depois de mexer em CI, checar a run de verdade no GitHub, não só
+"rodou local" — o ambiente local (Node mais novo) pode mascarar
+incompatibilidade de versão que só aparece lá.
+
+#### E2E (Playwright)
+
+```bash
+# precisa do stack completo rodando: docker compose up -d db redis minio createbuckets,
+# migrate_schemas, runserver — ver "Como rodar localmente" no topo deste arquivo.
+cd frontend
+npx playwright install --with-deps chromium  # só na primeira vez
+npm run test:e2e       # headless
+npm run test:e2e:ui    # modo interativo (útil pra debugar)
+```
+
+`frontend/e2e/golden-path.spec.ts` cobre o caminho feliz completo contra o
+**backend real** (nada mocado): cadastro de escritório → cria projeto →
+sobe documento com versão → cria orçamento, adiciona item, aprova →
+emite fatura, marca como paga → lança horas → edita perfil → logout →
+login de novo. Cada execução usa um subdomínio único
+(`e2e<timestamp><random>`, ver `e2e/helpers.ts`), então não colide com
+dados de dev (`acme`, `luizbispo`) nem com outras execuções — pode rodar
+localmente quantas vezes quiser sem limpar nada.
+
+Dois detalhes que não são óbvios:
+- Os 7 testes do arquivo são sequenciais (`test.describe.configure({mode:
+  "serial"})`) e **compartilham uma única `page`** criada em
+  `test.beforeAll`, em vez de usar a fixture `page` padrão do Playwright
+  — a fixture cria um contexto novo (logo, `localStorage` novo) a cada
+  `test()`, e como a auth desta SPA vive em JWT no `localStorage` (não
+  cookie), a sessão do cadastro/login não sobreviveria de um teste pro
+  próximo sem isso.
+- A SPA roda numa origem só (`http://localhost:5173`) não importa quantos
+  tenants existam — o subdomínio é só um campo de formulário
+  (login/signup/registro), guardado em `localStorage`, nunca faz parte da
+  URL do frontend. Só o link de redefinição de senha depende do hostname
+  da página (ver `ResetPasswordPage`) — não é o caso deste teste.
+
+CI (`job e2e-test`, roda só depois que `test`/`frontend-test` passarem)
+sobe Postgres como service container, roda `migrate_schemas --shared` +
+`runserver` em background, depois `npm run test:e2e` — o próprio
+`playwright.config.ts` sobe o Vite dev server via `webServer`.
 
 Duas pegadinhas reais de teste (não específicas de bug de produto, mas
 vale saber pra não perder tempo redescobrindo):
