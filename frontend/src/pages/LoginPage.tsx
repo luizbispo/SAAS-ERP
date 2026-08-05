@@ -64,6 +64,9 @@ export function LoginPage() {
           {submitting ? "Entrando..." : "Entrar"}
         </button>
         <p>
+          <Link to="/forgot-password">Esqueci minha senha</Link>
+        </p>
+        <p>
           Seu escritório já existe mas você não tem conta?{" "}
           <Link to="/register">Criar conta</Link>
         </p>

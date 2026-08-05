@@ -1,5 +1,3 @@
-import secrets
-
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -8,10 +6,13 @@ from .models import User
 from .permissions import IsManagement
 from .serializers import (
     ChangePasswordSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegisterSerializer,
     UserAdminSerializer,
     UserSerializer,
 )
+from .services import send_password_setup_email
 
 
 class RegisterView(generics.CreateAPIView):
@@ -69,9 +70,51 @@ class UserAdminViewSet(viewsets.ModelViewSet):
         return User.objects.filter(tenant=self.request.tenant)
 
     def perform_create(self, serializer):
-        # Cria com senha temporária aleatória; fluxo de convite/definição de
-        # senha real fica para uma etapa futura (ex.: e-mail de ativação).
-        password = secrets.token_urlsafe(16)
+        # Nasce com senha inutilizável — só o link de convite (e-mail)
+        # permite ativar a conta (ver users/services.py). Antes disso a
+        # gente gerava uma senha aleatória sem nenhum jeito de entregá-la
+        # ao usuário, o que deixava a conta permanentemente inacessível.
         serializer.save(tenant=self.request.tenant)
-        serializer.instance.set_password(password)
+        serializer.instance.set_unusable_password()
         serializer.instance.save(update_fields=["password"])
+        send_password_setup_email(serializer.instance, self.request, purpose="invite")
+
+
+class PasswordResetRequestView(APIView):
+    """"Esqueci minha senha" — dispara o e-mail se a conta existir.
+
+    Sempre responde 200 com a mesma mensagem, exista ou não o e-mail, para
+    não permitir enumerar contas por tentativa e erro.
+    """
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = User.objects.filter(email__iexact=serializer.validated_data["email"]).first()
+        if user is not None:
+            send_password_setup_email(user, request, purpose="reset")
+
+        return Response({"detail": "Se o e-mail existir, enviamos um link de redefinição."})
+
+
+class PasswordResetConfirmView(APIView):
+    """Confirma o link (uid+token) recebido por e-mail e define a nova senha.
+
+    Mesmo endpoint serve tanto pra "esqueci minha senha" quanto pro convite
+    de usuário criado por um ADMIN/MANAGER — nos dois casos o usuário só
+    precisa definir uma senha nova pra conta ficar utilizável.
+    """
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = serializer.validated_data["user"]
+        user.set_password(serializer.validated_data["new_password"])
+        user.save(update_fields=["password"])
+        return Response(status=status.HTTP_204_NO_CONTENT)

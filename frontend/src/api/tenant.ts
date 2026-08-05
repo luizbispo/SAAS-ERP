@@ -22,3 +22,16 @@ export function currentApiBaseUrl(): string {
   const subdomain = tenantStorage.get();
   return subdomain ? tenantApiBaseUrl(subdomain) : publicApiBaseUrl();
 }
+
+/**
+ * Extrai o subdomínio do host atual da página (ex.: "acme.localhost" ->
+ * "acme"). Usado pela tela de redefinição de senha: o link do e-mail
+ * (montado pelo backend a partir do Host da requisição, ver
+ * users/services.py) já aponta pro subdomínio certo, então a própria URL
+ * da página basta pra saber com qual tenant falar — sem depender do que
+ * já estava salvo em localStorage (o link pode ser aberto num navegador
+ * novo, ex. convite de usuário).
+ */
+export function subdomainFromHostname(hostname: string): string {
+  return hostname.split(".")[0];
+}
