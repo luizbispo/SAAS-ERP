@@ -86,6 +86,45 @@ tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
 CI (`.github/workflows/tests.yml`, job `frontend-test`) roda `npm ci`,
 `tsc -b` e `npm test` a cada push/PR, em paralelo com a suíte Python.
 
+#### E2E (Playwright)
+
+```bash
+# precisa do stack completo rodando: docker compose up -d db redis minio createbuckets,
+# migrate_schemas, runserver — ver "Como rodar localmente" no topo deste arquivo.
+cd frontend
+npx playwright install --with-deps chromium  # só na primeira vez
+npm run test:e2e       # headless
+npm run test:e2e:ui    # modo interativo (útil pra debugar)
+```
+
+`frontend/e2e/golden-path.spec.ts` cobre o caminho feliz completo contra o
+**backend real** (nada mocado): cadastro de escritório → cria projeto →
+sobe documento com versão → cria orçamento, adiciona item, aprova →
+emite fatura, marca como paga → lança horas → edita perfil → logout →
+login de novo. Cada execução usa um subdomínio único
+(`e2e<timestamp><random>`, ver `e2e/helpers.ts`), então não colide com
+dados de dev (`acme`, `luizbispo`) nem com outras execuções — pode rodar
+localmente quantas vezes quiser sem limpar nada.
+
+Dois detalhes que não são óbvios:
+- Os 7 testes do arquivo são sequenciais (`test.describe.configure({mode:
+  "serial"})`) e **compartilham uma única `page`** criada em
+  `test.beforeAll`, em vez de usar a fixture `page` padrão do Playwright
+  — a fixture cria um contexto novo (logo, `localStorage` novo) a cada
+  `test()`, e como a auth desta SPA vive em JWT no `localStorage` (não
+  cookie), a sessão do cadastro/login não sobreviveria de um teste pro
+  próximo sem isso.
+- A SPA roda numa origem só (`http://localhost:5173`) não importa quantos
+  tenants existam — o subdomínio é só um campo de formulário
+  (login/signup/registro), guardado em `localStorage`, nunca faz parte da
+  URL do frontend. Só o link de redefinição de senha depende do hostname
+  da página (ver `ResetPasswordPage`) — não é o caso deste teste.
+
+CI (`job e2e-test`, roda só depois que `test`/`frontend-test` passarem)
+sobe Postgres como service container, roda `migrate_schemas --shared` +
+`runserver` em background, depois `npm run test:e2e` — o próprio
+`playwright.config.ts` sobe o Vite dev server via `webServer`.
+
 Duas pegadinhas reais de teste (não específicas de bug de produto, mas
 vale saber pra não perder tempo redescobrindo):
 - `<input type="number">`/`type="date"` — `userEvent.click` no botão de
@@ -279,7 +318,8 @@ Cada app de negócio segue o mesmo padrão de arquivos:
       Falta: tratamento de erros mais fino; fluxo de convite/redefinição
       de senha pra criação de usuário via admin (ver acima).
 - [ ] MFA opcional para contas administrativas.
-- [ ] Testes E2E com Robot Framework.
+- [x] Testes E2E — Playwright, não Robot Framework (ver seção "E2E
+      (Playwright)" em Testes acima).
 - [ ] Backup/restore por tenant + trilha de auditoria.
 - [ ] Mover criação de schema (onboarding) pra task assíncrona se TENANT_APPS crescer.
 
