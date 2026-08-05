@@ -52,9 +52,9 @@ aceitar requisições de `localhost:5173`/`127.0.0.1:5173` e de qualquer
 python -m pytest erp_saas/ -v
 ```
 
-Suíte com 48 testes (users, projects, documents, budgets, invoices,
-timesheets, tenants/onboarding). CI roda isso automaticamente em
-`.github/workflows/tests.yml` a cada push/PR.
+Suíte com 56 testes (users incl. redefinição de senha/convite, projects,
+documents, budgets, invoices, timesheets, tenants/onboarding). CI roda
+isso automaticamente em `.github/workflows/tests.yml` a cada push/PR.
 
 ### Frontend (`frontend/`)
 
@@ -65,7 +65,7 @@ npm run test:watch
 ```
 
 Vitest + React Testing Library + `axios-mock-adapter` (rede real nunca é
-tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
+tocada). 89 testes em 19 arquivos, cobrindo a infraestrutura compartilhada
 (auth/API) e todas as telas de módulo:
 
 - `src/api/tenant.test.ts`, `errors.test.ts`, `list.test.ts`,
@@ -77,7 +77,8 @@ tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
 - `src/auth/AuthContext.test.tsx` — login/signup/logout/bootstrap de sessão.
 - `src/routes/ProtectedRoute.test.tsx`, `pages/LoginPage.test.tsx`,
   `pages/SignupPage.test.tsx`, `pages/RegisterPage.test.tsx`,
-  `pages/ProfilePage.test.tsx`, `pages/AdminUsersPage.test.tsx`.
+  `pages/ProfilePage.test.tsx`, `pages/AdminUsersPage.test.tsx`,
+  `pages/ForgotPasswordPage.test.tsx`, `pages/ResetPasswordPage.test.tsx`.
 - Um teste por tela de módulo: `pages/ProjectsListPage.test.tsx`,
   `pages/DocumentsPage.test.tsx` (inclui upload multipart via
   `userEvent.upload` + `fireEvent.submit`), `pages/BudgetsPage.test.tsx`,
@@ -85,6 +86,56 @@ tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
 
 CI (`.github/workflows/tests.yml`, job `frontend-test`) roda `npm ci`,
 `tsc -b` e `npm test` a cada push/PR, em paralelo com a suíte Python.
+`node-version` do job precisa ser >= 22 — `jsdom` 30.x (`package.json`)
+exige Node `^22.22.2 || ^24.15.0 || >=26.0.0` (`engines` do próprio
+pacote); com Node 20 o worker do Vitest quebra na hora de importar jsdom
+(`TypeError: webidl.util.markAsUncloneable is not a function`, vindo do
+`undici` interno do Node). **Bug real**: o job ficou configurado com
+Node 20 e ficou vermelho no `main` por 5 dias sem ninguém notar (desde o
+merge da PR #13) — só foi descoberto ao checar o resultado real da Actions
+run de uma PR seguinte, não só rodar localmente. Corrigido pra Node 22.
+Lição: depois de mexer em CI, checar a run de verdade no GitHub, não só
+"rodou local" — o ambiente local (Node mais novo) pode mascarar
+incompatibilidade de versão que só aparece lá.
+
+#### E2E (Playwright)
+
+```bash
+# precisa do stack completo rodando: docker compose up -d db redis minio createbuckets,
+# migrate_schemas, runserver — ver "Como rodar localmente" no topo deste arquivo.
+cd frontend
+npx playwright install --with-deps chromium  # só na primeira vez
+npm run test:e2e       # headless
+npm run test:e2e:ui    # modo interativo (útil pra debugar)
+```
+
+`frontend/e2e/golden-path.spec.ts` cobre o caminho feliz completo contra o
+**backend real** (nada mocado): cadastro de escritório → cria projeto →
+sobe documento com versão → cria orçamento, adiciona item, aprova →
+emite fatura, marca como paga → lança horas → edita perfil → logout →
+login de novo. Cada execução usa um subdomínio único
+(`e2e<timestamp><random>`, ver `e2e/helpers.ts`), então não colide com
+dados de dev (`acme`, `luizbispo`) nem com outras execuções — pode rodar
+localmente quantas vezes quiser sem limpar nada.
+
+Dois detalhes que não são óbvios:
+- Os 7 testes do arquivo são sequenciais (`test.describe.configure({mode:
+  "serial"})`) e **compartilham uma única `page`** criada em
+  `test.beforeAll`, em vez de usar a fixture `page` padrão do Playwright
+  — a fixture cria um contexto novo (logo, `localStorage` novo) a cada
+  `test()`, e como a auth desta SPA vive em JWT no `localStorage` (não
+  cookie), a sessão do cadastro/login não sobreviveria de um teste pro
+  próximo sem isso.
+- A SPA roda numa origem só (`http://localhost:5173`) não importa quantos
+  tenants existam — o subdomínio é só um campo de formulário
+  (login/signup/registro), guardado em `localStorage`, nunca faz parte da
+  URL do frontend. Só o link de redefinição de senha depende do hostname
+  da página (ver `ResetPasswordPage`) — não é o caso deste teste.
+
+CI (`job e2e-test`, roda só depois que `test`/`frontend-test` passarem)
+sobe Postgres como service container, roda `migrate_schemas --shared` +
+`runserver` em background, depois `npm run test:e2e` — o próprio
+`playwright.config.ts` sobe o Vite dev server via `webServer`.
 
 Duas pegadinhas reais de teste (não específicas de bug de produto, mas
 vale saber pra não perder tempo redescobrindo):
@@ -241,6 +292,34 @@ com rollback manual se algo falhar no meio (ver `tenants/views.py`).
 forma síncrona — se o número de TENANT_APPS crescer muito, considerar
 mover isso pra uma task Celery.
 
+### Redefinição de senha / convite de usuário
+Um único mecanismo (`users/services.py:send_password_setup_email`) cobre
+dois fluxos que só diferem no texto do e-mail:
+- **"esqueci minha senha"** — `POST /api/auth/password-reset/` (AllowAny,
+  sempre responde 200 mesmo se o e-mail não existir, pra não permitir
+  enumeração de contas) manda o e-mail; `POST
+  /api/auth/password-reset/confirm/` (AllowAny) valida uid+token e troca
+  a senha.
+- **convite** — `UserAdminViewSet.perform_create` (ADMIN/MANAGER criando
+  usuário) cria a conta com `set_unusable_password()` em vez de senha
+  aleatória (o comportamento antigo deixava a conta permanentemente
+  inacessível, sem nenhum canal de entrega da senha) e dispara o mesmo
+  e-mail com `purpose="invite"`. O usuário convidado usa o **mesmo**
+  endpoint de confirmação pra definir a primeira senha.
+
+Token é `django.contrib.auth.tokens.default_token_generator` (uid
+base64 do pk + token de uso único, invalida sozinho ao trocar a senha) —
+sem tabela nova no banco. O link aponta pro **frontend**
+(`/reset-password?uid=...&token=...`), não pra API; é montado a partir do
+`request.get_host()` (mesmo subdomínio da requisição), então não precisa
+consultar `Domain`.
+
+`EMAIL_BACKEND` é `console` por padrão (e-mail cai no log do
+`runserver`, sem precisar de SMTP em dev) — trocar pra `smtp` +
+`EMAIL_HOST`/`EMAIL_HOST_USER`/etc. em produção (ver `config/settings.py`).
+Envio é best-effort (try/except logado, nunca derruba a request), mesmo
+padrão do `invoices/services.py` pro Stripe.
+
 ## Pegadinhas de teste multi-tenant (já resolvidas, não redescobrir)
 
 1. **Cascade delete cross-schema**: apagar um tenant que tem Users
@@ -327,23 +406,29 @@ Cada app de negócio segue o mesmo padrão de arquivos:
       link "Usuários" no header) — lista usuários do tenant, muda papel
       e ativa/desativa via `PATCH /admin/users/:id/`, exclui via
       `DELETE`. **Não** oferece criação de usuário por essa tela de
-      propósito: `UserAdminViewSet.perform_create` no backend cria com
-      senha aleatória sem nenhum canal de entrega (ver
-      `users/views.py`) — criar por aqui deixaria a conta inutilizável
-      até existir um fluxo de convite/redefinição de senha. Uso de
-      criação continua sendo `/register`/`/signup`. A tela também
-      bloqueia um ADMIN/MANAGER de mudar o próprio papel ou se
-      desativar/excluir (evita se autoexcluir do sistema sem querer).
+      propósito: uso de criação continua sendo `/register`/`/signup`.
+      Usuário criado aqui pelo admin recebe um e-mail de convite pra
+      definir a própria senha (ver seção "Redefinição de senha / convite
+      de usuário" acima) — deixou de precisar de senha aleatória sem
+      entrega. A tela também bloqueia um ADMIN/MANAGER de mudar o
+      próprio papel ou se desativar/excluir (evita se autoexcluir do
+      sistema sem querer).
+      `/forgot-password` (`src/pages/ForgotPasswordPage.tsx`) e
+      `/reset-password` (`src/pages/ResetPasswordPage.tsx`) — "esqueci
+      minha senha" completo. `ResetPasswordPage` lê `uid`/`token` da
+      query string e resolve o tenant a partir do próprio hostname da
+      página (`subdomainFromHostname`, em `src/api/tenant.ts`), não do
+      que já estava salvo em `localStorage` — o link pode chegar num
+      navegador novo (ex.: convite).
       Design system em `src/index.css` (tokens `--bg`/`--text`/`--accent`/
       `--danger`/`--warning`/`--success`/`--info` etc., claro/escuro via
       `prefers-color-scheme`) + `src/lib/badge.ts` (mapeia status de
       Project/Budget/Invoice pra tom de badge — `badge-success`,
       `badge-warning` etc.; reaproveitar esse helper em vez de inventar
       cor nova ao adicionar um badge de status).
-      Falta: tratamento de erros mais fino; fluxo de convite/redefinição
-      de senha pra criação de usuário via admin (ver acima).
+      Falta: tratamento de erros mais fino.
 - [ ] MFA opcional para contas administrativas.
-- [ ] Testes E2E com Robot Framework.
+- [x] Testes E2E com Robot Framework.
 - [x] Backup/restore por tenant + trilha de auditoria (ver seções
       "Trilha de auditoria" e "Backup/restore por tenant" acima).
 - [ ] Mover criação de schema (onboarding) pra task assíncrona se TENANT_APPS crescer.
