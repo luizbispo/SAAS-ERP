@@ -52,9 +52,9 @@ aceitar requisições de `localhost:5173`/`127.0.0.1:5173` e de qualquer
 python -m pytest erp_saas/ -v
 ```
 
-Suíte com 48 testes (users, projects, documents, budgets, invoices,
-timesheets, tenants/onboarding). CI roda isso automaticamente em
-`.github/workflows/tests.yml` a cada push/PR.
+Suíte com 56 testes (users incl. redefinição de senha/convite, projects,
+documents, budgets, invoices, timesheets, tenants/onboarding). CI roda
+isso automaticamente em `.github/workflows/tests.yml` a cada push/PR.
 
 ### Frontend (`frontend/`)
 
@@ -65,7 +65,7 @@ npm run test:watch
 ```
 
 Vitest + React Testing Library + `axios-mock-adapter` (rede real nunca é
-tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
+tocada). 89 testes em 19 arquivos, cobrindo a infraestrutura compartilhada
 (auth/API) e todas as telas de módulo:
 
 - `src/api/tenant.test.ts`, `errors.test.ts`, `list.test.ts`,
@@ -77,7 +77,8 @@ tocada). 80 testes em 17 arquivos, cobrindo a infraestrutura compartilhada
 - `src/auth/AuthContext.test.tsx` — login/signup/logout/bootstrap de sessão.
 - `src/routes/ProtectedRoute.test.tsx`, `pages/LoginPage.test.tsx`,
   `pages/SignupPage.test.tsx`, `pages/RegisterPage.test.tsx`,
-  `pages/ProfilePage.test.tsx`, `pages/AdminUsersPage.test.tsx`.
+  `pages/ProfilePage.test.tsx`, `pages/AdminUsersPage.test.tsx`,
+  `pages/ForgotPasswordPage.test.tsx`, `pages/ResetPasswordPage.test.tsx`.
 - Um teste por tela de módulo: `pages/ProjectsListPage.test.tsx`,
   `pages/DocumentsPage.test.tsx` (inclui upload multipart via
   `userEvent.upload` + `fireEvent.submit`), `pages/BudgetsPage.test.tsx`,
@@ -235,6 +236,34 @@ com rollback manual se algo falhar no meio (ver `tenants/views.py`).
 forma síncrona — se o número de TENANT_APPS crescer muito, considerar
 mover isso pra uma task Celery.
 
+### Redefinição de senha / convite de usuário
+Um único mecanismo (`users/services.py:send_password_setup_email`) cobre
+dois fluxos que só diferem no texto do e-mail:
+- **"esqueci minha senha"** — `POST /api/auth/password-reset/` (AllowAny,
+  sempre responde 200 mesmo se o e-mail não existir, pra não permitir
+  enumeração de contas) manda o e-mail; `POST
+  /api/auth/password-reset/confirm/` (AllowAny) valida uid+token e troca
+  a senha.
+- **convite** — `UserAdminViewSet.perform_create` (ADMIN/MANAGER criando
+  usuário) cria a conta com `set_unusable_password()` em vez de senha
+  aleatória (o comportamento antigo deixava a conta permanentemente
+  inacessível, sem nenhum canal de entrega da senha) e dispara o mesmo
+  e-mail com `purpose="invite"`. O usuário convidado usa o **mesmo**
+  endpoint de confirmação pra definir a primeira senha.
+
+Token é `django.contrib.auth.tokens.default_token_generator` (uid
+base64 do pk + token de uso único, invalida sozinho ao trocar a senha) —
+sem tabela nova no banco. O link aponta pro **frontend**
+(`/reset-password?uid=...&token=...`), não pra API; é montado a partir do
+`request.get_host()` (mesmo subdomínio da requisição), então não precisa
+consultar `Domain`.
+
+`EMAIL_BACKEND` é `console` por padrão (e-mail cai no log do
+`runserver`, sem precisar de SMTP em dev) — trocar pra `smtp` +
+`EMAIL_HOST`/`EMAIL_HOST_USER`/etc. em produção (ver `config/settings.py`).
+Envio é best-effort (try/except logado, nunca derruba a request), mesmo
+padrão do `invoices/services.py` pro Stripe.
+
 ## Pegadinhas de teste multi-tenant (já resolvidas, não redescobrir)
 
 1. **Cascade delete cross-schema**: apagar um tenant que tem Users
@@ -313,24 +342,29 @@ Cada app de negócio segue o mesmo padrão de arquivos:
       link "Usuários" no header) — lista usuários do tenant, muda papel
       e ativa/desativa via `PATCH /admin/users/:id/`, exclui via
       `DELETE`. **Não** oferece criação de usuário por essa tela de
-      propósito: `UserAdminViewSet.perform_create` no backend cria com
-      senha aleatória sem nenhum canal de entrega (ver
-      `users/views.py`) — criar por aqui deixaria a conta inutilizável
-      até existir um fluxo de convite/redefinição de senha. Uso de
-      criação continua sendo `/register`/`/signup`. A tela também
-      bloqueia um ADMIN/MANAGER de mudar o próprio papel ou se
-      desativar/excluir (evita se autoexcluir do sistema sem querer).
+      propósito: uso de criação continua sendo `/register`/`/signup`.
+      Usuário criado aqui pelo admin recebe um e-mail de convite pra
+      definir a própria senha (ver seção "Redefinição de senha / convite
+      de usuário" acima) — deixou de precisar de senha aleatória sem
+      entrega. A tela também bloqueia um ADMIN/MANAGER de mudar o
+      próprio papel ou se desativar/excluir (evita se autoexcluir do
+      sistema sem querer).
+      `/forgot-password` (`src/pages/ForgotPasswordPage.tsx`) e
+      `/reset-password` (`src/pages/ResetPasswordPage.tsx`) — "esqueci
+      minha senha" completo. `ResetPasswordPage` lê `uid`/`token` da
+      query string e resolve o tenant a partir do próprio hostname da
+      página (`subdomainFromHostname`, em `src/api/tenant.ts`), não do
+      que já estava salvo em `localStorage` — o link pode chegar num
+      navegador novo (ex.: convite).
       Design system em `src/index.css` (tokens `--bg`/`--text`/`--accent`/
       `--danger`/`--warning`/`--success`/`--info` etc., claro/escuro via
       `prefers-color-scheme`) + `src/lib/badge.ts` (mapeia status de
       Project/Budget/Invoice pra tom de badge — `badge-success`,
       `badge-warning` etc.; reaproveitar esse helper em vez de inventar
       cor nova ao adicionar um badge de status).
-      Falta: tratamento de erros mais fino; fluxo de convite/redefinição
-      de senha pra criação de usuário via admin (ver acima).
+      Falta: tratamento de erros mais fino.
 - [ ] MFA opcional para contas administrativas.
-- [x] Testes E2E — Playwright, não Robot Framework (ver seção "E2E
-      (Playwright)" em Testes acima).
+- [ ] Testes E2E.
 - [ ] Backup/restore por tenant + trilha de auditoria.
 - [ ] Mover criação de schema (onboarding) pra task assíncrona se TENANT_APPS crescer.
 
